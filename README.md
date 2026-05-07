@@ -1,0 +1,63 @@
+<div align="center">
+
+# AutoVirt
+
+This project automates complex Linux virtualization tasks.
+
+[![](https://dcbadge.limes.pink/api/server/https://discord.gg/hNVHChp7PX)](https://discord.gg/hNVHChp7PX)
+
+</div>
+
+
+
+
+
+---
+
+
+
+
+
+## 📖 Setup Instruction Guide
+
+<details>
+<summary>Expand for details...</summary>
+
+#### 1. Clone Git repository
+```
+git clone --single-branch --depth=1 https://github.com/Scrut1ny/AutoVirt
+```
+
+#### 2. Change directory
+```
+cd AutoVirt/
+```
+
+#### 3. Execute
+```
+./main.sh
+```
+
+---
+
+### 4. Update repository
+- ***Make sure you're in the `AutoVirt/` root directory when running the command below!***
+```
+git fetch --all && git reset --hard origin/main
+```
+
+</details>
+
+
+
+
+
+---
+
+<a href="https://www.star-history.com/#Scrut1ny/AutoVirt&type=date&legend=bottom-right">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Scrut1ny/AutoVirt&type=date&theme=dark&legend=bottom-right" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Scrut1ny/AutoVirt&type=date&legend=bottom-right" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Scrut1ny/AutoVirt&type=date&legend=bottom-right" />
+ </picture>
+</a>
