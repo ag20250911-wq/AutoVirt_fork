@@ -1,63 +1,92 @@
-<div align="center">
 
 # AutoVirt
 
-This project automates complex Linux virtualization tasks.
-
-[![](https://dcbadge.limes.pink/api/server/https://discord.gg/hNVHChp7PX)](https://discord.gg/hNVHChp7PX)
-
-</div>
+src
+https://github.com/Scrut1ny/AutoVirt
 
 
+## edk2 build
+DISTRO=Debian CPU_MANUFACTURER=AMD ./modules/edk2.sh
+y
+1
+y
+n
 
-
-
----
-
-
-
-
-
-## 📖 Setup Instruction Guide
-
-<details>
-<summary>Expand for details...</summary>
-
-#### 1. Clone Git repository
-```
-git clone --single-branch --depth=1 https://github.com/Scrut1ny/AutoVirt
-```
-
-#### 2. Change directory
-```
-cd AutoVirt/
-```
-
-#### 3. Execute
-```
-./main.sh
-```
-
----
-
-### 4. Update repository
-- ***Make sure you're in the `AutoVirt/` root directory when running the command below!***
-```
-git fetch --all && git reset --hard origin/main
-```
-
-</details>
+ls /opt/AutoVirt/firmware/ -lh
 
 
 
+## qemu 10.2.0 build
+DISTRO=Debian CPU_MANUFACTURER=AMD ./modules/qemu.sh
+y
+y
+n
+
+ls /opt/AutoVirt/emulator
 
 
----
 
-<a href="https://www.star-history.com/#Scrut1ny/AutoVirt&type=date&legend=bottom-right">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Scrut1ny/AutoVirt&type=date&theme=dark&legend=bottom-right" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Scrut1ny/AutoVirt&type=date&legend=bottom-right" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Scrut1ny/AutoVirt&type=date&legend=bottom-right" />
- </picture>
-</a>
+# virsh
+sudo apt install -y libvirt-daemon-system
+
+sudo usermod -aG libvirt $USER
+sudo usermod -aG kvm $USER
+
+# AppArmor
+sudo install -d -m 755 /etc/apparmor.d/local/abstractions
+
+sudo tee /etc/apparmor.d/local/usr.sbin.libvirtd >/dev/null <<'EOF'
+/opt/AutoVirt/emulator/bin/qemu-system-x86_64 rmix,
+/opt/AutoVirt/emulator/bin/** rmix,
+/opt/AutoVirt/emulator/libexec/** rmix,
+/opt/AutoVirt/emulator/lib/** mr,
+/opt/AutoVirt/emulator/share/** r,
+/opt/AutoVirt/firmware/** r,
+/mnt/d/** r,
+/mnt/e/** rwk,
+/mnt/e/** r,
+EOF
+
+sudo tee /etc/apparmor.d/local/abstractions/libvirt-qemu >/dev/null <<'EOF'
+/opt/AutoVirt/emulator/bin/qemu-system-x86_64 rmix,
+/opt/AutoVirt/emulator/bin/** rmix,
+/opt/AutoVirt/emulator/libexec/** rmix,
+/opt/AutoVirt/emulator/lib/** mr,
+/opt/AutoVirt/emulator/share/** r,
+/opt/AutoVirt/firmware/** r,
+/mnt/d/** r,
+/mnt/e/** rwk,
+/mnt/e/** r,
+EOF
+
+sudo systemctl reload apparmor
+sudo systemctl restart libvirtd
+
+
+
+
+
+
+# iso
+sudo mkdir -p /mnt/d
+
+
+# ext4
+sudo mkdir -p /mnt/e/vm
+
+
+# define
+sudo apt install -y virtinst
+
+INSTALL_ISO=/mnt/d/OS/Windows11/Win11_25H2_Japanese_x64.iso \
+DOMAIN_NAME=win11-0 \
+VM_BASE_DIR=/mnt/e/vm \
+DISK_SIZE_GIB=60 \
+DISTRO=Debian \
+CPU_MANUFACTURER=AMD \
+CPU_VIRTUALIZATION=svm \
+./modules/deploy.sh
+
+virsh start win11-0
+
+# spice://c0:5900

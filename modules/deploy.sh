@@ -4,21 +4,40 @@ source ./utils.sh || { echo "Failed to load utilities module!"; exit 1; }
 
 system_info() {
     # Domain Name
-    DOMAIN_NAME="AutoVirt"
+    DOMAIN_NAME="${DOMAIN_NAME:-AutoVirt}"
+    VM_BASE_DIR="${VM_BASE_DIR:-/mnt/e/vm}"
+    DISK_SIZE_GIB="${DISK_SIZE_GIB:-500}"
+    INSTALL_ISO="${INSTALL_ISO:-}"
+    XML_PATH="${XML_PATH:-/tmp/${DOMAIN_NAME}.xml}"
 
     # CPU Topology
     HOST_LOGICAL_CPUS=$(nproc --all 2>/dev/null || nproc 2>/dev/null)
     HOST_CORES_PER_SOCKET=$(LC_ALL=C lscpu | sed -n 's/^Core(s) per socket:[[:space:]]*//p')
     HOST_THREADS_PER_CORE=$(LC_ALL=C lscpu | sed -n 's/^Thread(s) per core:[[:space:]]*//p')
 
-    # MAC Address (Uses host's OUI)
-    UPLINK_IFACE=$(nmcli -t device show | awk -F: '
-    /^GENERAL.DEVICE/ {dev=$2}
-    /^GENERAL.TYPE/   {type=$2}
-    /^IP4.GATEWAY/ && $2!="" && type!="wireguard" {print dev; exit}
-    ')
-    OUI=$(cat /sys/class/net/"$UPLINK_IFACE"/address | awk -F: '{print $1 ":" $2 ":" $3}')
+    # MAC Address / Bridge detection for Ubuntu Server + netplan
+    BRIDGE_IFACE="${BRIDGE_IFACE:-br0}"
+    UPLINK_IFACE="${UPLINK_IFACE:-}"
+
+    if [[ -z "$UPLINK_IFACE" && -d "/sys/class/net/$BRIDGE_IFACE/brif" ]]; then
+        UPLINK_IFACE="$(find "/sys/class/net/$BRIDGE_IFACE/brif" -mindepth 1 -maxdepth 1 -printf '%f
+' 2>/dev/null | head -n1)"
+    fi
+
+    if [[ -z "$UPLINK_IFACE" ]]; then
+        UPLINK_IFACE="$(ip -4 route show default 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="dev") {print $(i+1); exit}}')"
+    fi
+
+    MAC_SOURCE="${UPLINK_IFACE:-$BRIDGE_IFACE}"
+    if [[ -n "$MAC_SOURCE" && -r "/sys/class/net/$MAC_SOURCE/address" ]]; then
+        OUI=$(awk -F: '{print $1 ":" $2 ":" $3}' "/sys/class/net/$MAC_SOURCE/address")
+    else
+        OUI="52:54:00"
+    fi
+
     RANDOM_MAC="$OUI:$(printf '%02x:%02x:%02x' $((RANDOM%256)) $((RANDOM%256)) $((RANDOM%256)))"
+    NETWORK_SPEC="bridge=$BRIDGE_IFACE,model=e1000e,mac=$RANDOM_MAC"
+    fmtr::info "Network: $NETWORK_SPEC"
 
     # Random 20-char hex serial (A-F0-9)
     DRIVE_SERIAL="$(LC_ALL=C tr -dc 'A-F0-9' </dev/urandom | head -c 20)"
@@ -57,7 +76,7 @@ system_info() {
 
     # ISO Selection
     DOWNLOADS_DIR="/home/$USER/Downloads"
-    ISO_PATH=""
+    ISO_PATH="$INSTALL_ISO"
 
     ensure_permissions() {
         local target_path="$1"
@@ -104,35 +123,47 @@ system_info() {
         return 0
     }
 
-    if ! ensure_permissions "$DOWNLOADS_DIR"; then
-        fmtr::fatal "Failed to set proper permissions for libvirt-qemu on $DOWNLOADS_DIR or its parent directories."
-        exit 1
-    fi
+    if [[ -n "$ISO_PATH" ]]; then
+        [[ -f "$ISO_PATH" ]] || {
+            fmtr::fatal "ISO not found: $ISO_PATH"
+            exit 1
+        }
+        fmtr::info "Using ISO: $ISO_PATH"
+        ensure_permissions "$ISO_PATH" || true
+    else
+        if ! ensure_permissions "$DOWNLOADS_DIR"; then
+            fmtr::fatal "Failed to set proper permissions for libvirt-qemu on $DOWNLOADS_DIR or its parent directories."
+            exit 1
+        fi
 
-    mapfile -d '' -t ISO_FILES < <(find "$DOWNLOADS_DIR" -maxdepth 1 -type f -iname '*.iso' -print0 | sort -z)
+        mapfile -d '' -t ISO_FILES < <(find "$DOWNLOADS_DIR" -maxdepth 1 -type f -iname '*.iso' -print0 | sort -z)
 
-    if (( ${#ISO_FILES[@]} == 0 )); then
-        fmtr::fatal "No .iso files found in $DOWNLOADS_DIR"
-        exit 1
-    fi
+        if (( ${#ISO_FILES[@]} == 0 )); then
+            fmtr::fatal "No .iso files found in $DOWNLOADS_DIR"
+            exit 1
+        fi
 
-    while :; do
-        menu="Available ISOs ($DOWNLOADS_DIR):\n"
-        for i in "${!ISO_FILES[@]}"; do
-            menu+="\n  $((i+1))) $(basename -- "${ISO_FILES[$i]}")"
+        while :; do
+            menu="Available ISOs ($DOWNLOADS_DIR):
+"
+            for i in "${!ISO_FILES[@]}"; do
+                menu+="
+  $((i+1))) $(basename -- "${ISO_FILES[$i]}")"
+            done
+            fmtr::log "$menu"
+
+            read -r -p "$(fmtr::ask_inline "Choose an ISO [1-${#ISO_FILES[@]}]: ")" ISO_CHOICE
+            printf '%s
+' "$ISO_CHOICE" >>"$LOG_FILE"
+
+            [[ "$ISO_CHOICE" =~ ^[0-9]+$ ]] || { fmtr::warn "Please enter a number."; continue; }
+            (( ISO_CHOICE >= 1 && ISO_CHOICE <= ${#ISO_FILES[@]} )) || { fmtr::warn "Choice out of range."; continue; }
+
+            ISO_PATH="${ISO_FILES[$((ISO_CHOICE-1))]}"
+            fmtr::info "Selected ISO #$ISO_CHOICE: $(basename -- "$ISO_PATH")"
+            break
         done
-        fmtr::log "$menu"
-
-        read -r -p "$(fmtr::ask_inline "Choose an ISO [1-${#ISO_FILES[@]}]: ")" ISO_CHOICE
-        printf '%s\n' "$ISO_CHOICE" >>"$LOG_FILE"
-
-        [[ "$ISO_CHOICE" =~ ^[0-9]+$ ]] || { fmtr::warn "Please enter a number."; continue; }
-        (( ISO_CHOICE >= 1 && ISO_CHOICE <= ${#ISO_FILES[@]} )) || { fmtr::warn "Choice out of range."; continue; }
-
-        ISO_PATH="${ISO_FILES[$((ISO_CHOICE-1))]}"
-        fmtr::info "Selected ISO #$ISO_CHOICE: $(basename -- "$ISO_PATH")"
-        break
-    done
+    fi
 
     if grep -a -m1 -q '10\.0\.2[2-9]' "$ISO_PATH"; then
         WIN_VERSION="win11"
@@ -140,6 +171,18 @@ system_info() {
         WIN_VERSION="win10"
     fi
     fmtr::info "Detected Windows ISO version: $WIN_VERSION"
+
+    VM_DISK_DIR="${VM_BASE_DIR}/${DOMAIN_NAME}"
+    DISK_PATH="${VM_DISK_DIR}/${DOMAIN_NAME}.qcow2"
+
+    $ROOT_ESC mkdir -p "$VM_DISK_DIR"
+    ensure_permissions "$VM_DISK_DIR" || true
+
+    if [[ ! -f "$DISK_PATH" ]]; then
+        $ROOT_ESC qemu-img create -f qcow2 "$DISK_PATH" "${DISK_SIZE_GIB}G" &>> "$LOG_FILE"
+    fi
+
+    fmtr::info "Disk: $DISK_PATH (${DISK_SIZE_GIB} GiB)"
 }
 
 configure_xml() {
@@ -296,6 +339,13 @@ configure_xml() {
         esac
     done
 
+    local SMBIOS_ARGS=()
+    if [[ -f /opt/AutoVirt/firmware/smbios.bin ]]; then
+        SMBIOS_ARGS=('--qemu-commandline=-smbios file=/opt/AutoVirt/firmware/smbios.bin')
+    else
+        fmtr::warn "SMBIOS file not found, continuing without it: /opt/AutoVirt/firmware/smbios.bin"
+    fi
+
     local -a args=(
         ################################################################################
         #
@@ -442,7 +492,7 @@ configure_xml() {
         # --disk type=block,device=disk,source=/dev/nvme0n1,driver.name=qemu,driver.type=raw,driver.cache=none,driver.io=native,target.dev=nvme0,target.bus=nvme,serial=1233659 \
 
         # set & spoof eui64
-        --disk "size=500,bus=nvme,serial=$DRIVE_SERIAL,driver.cache=none,driver.io=native,driver.discard=unmap,blockio.logical_block_size=4096,blockio.physical_block_size=4096"
+        --disk "path=$DISK_PATH,format=qcow2,bus=nvme,serial=$DRIVE_SERIAL,driver.cache=none,driver.io=threads,driver.discard=unmap,blockio.logical_block_size=4096,blockio.physical_block_size=4096"
         --check "disk_size=off"
 
         --cdrom "$ISO_PATH"
@@ -457,7 +507,7 @@ configure_xml() {
         #   - https://libvirt.org/formatdomain.html#network-interfaces
         #
 
-        --network "network=default,model=e1000e,mac=$RANDOM_MAC"
+        --network "$NETWORK_SPEC"
 
 
 
@@ -516,7 +566,7 @@ configure_xml() {
         # TODO: Set to 'none' once using external display method.
         #
 
-        --graphics "spice"
+        --graphics "spice,listen=0.0.0.0"
 
 
 
@@ -573,7 +623,7 @@ configure_xml() {
         #   - https://www.qemu.org/docs/master/system/qemu-manpage.html#hxtool-4
         #
 
-        --qemu-commandline="-smbios file=/opt/AutoVirt/firmware/smbios.bin"
+        "${SMBIOS_ARGS[@]}"
 
 
 
@@ -585,14 +635,28 @@ configure_xml() {
         #
 
         --noautoconsole
-        --wait
+        --wait=0
     )
     # https://man.archlinux.org/man/virt-install.1
     # sudo virt-install --features help
 
     # TODO: Figure out weird boot hang freeze
 
-    $ROOT_ESC virt-install "${args[@]}" &>> "$LOG_FILE"
+    if ! $ROOT_ESC virt-install "${args[@]}" --print-xml=1 > "$XML_PATH" 2>> "$LOG_FILE"; then
+        fmtr::fatal "virt-install XML generation failed. Last log lines:"
+        tail -n 120 "$LOG_FILE" >&2 || true
+        exit 1
+    fi
+
+    if ! $ROOT_ESC virsh --connect qemu:///system define "$XML_PATH" &>> "$LOG_FILE"; then
+        fmtr::fatal "virsh define failed. Last log lines:"
+        tail -n 120 "$LOG_FILE" >&2 || true
+        exit 1
+    fi
+
+    fmtr::log "Domain '$DOMAIN_NAME' defined."
+    fmtr::info "XML: $XML_PATH"
+    fmtr::info "Start later with: virsh --connect qemu:///system start $DOMAIN_NAME"
 
     # $ROOT_ESC virt-install "${args[@]}" --print-xml > /tmp/AutoVirt.xml &>> "$LOG_FILE"
 

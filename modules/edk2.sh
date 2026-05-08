@@ -2,6 +2,8 @@
 
 source ./utils.sh || { echo "Failed to load utilities module!"; exit 1; }
 
+EDK2_JOBS="${EDK2_JOBS:-8}"
+
 
 
 
@@ -42,7 +44,7 @@ acquire_edk2_source() {
     cd "$EDK2_TAG" || { fmtr::fatal "Missing '$EDK2_TAG' directory!"; exit 1; }
 
     fmtr::info "Initializing submodules..."
-    git submodule update --init --depth=1 --jobs="$(nproc)" &>>"$LOG_FILE" \
+    git submodule update --init --depth=1 --jobs="${EDK2_JOBS}" &>>"$LOG_FILE" \
       || { fmtr::fatal "Submodule update failed!"; exit 1; }
 
     patch_ovmf
@@ -221,7 +223,7 @@ build_ovmf() {
   export CONF_PATH="$WORKSPACE/Conf"
 
   if [ ! -d "BaseTools/Build" ]; then
-    { make -C BaseTools -j"$(nproc)" && source edksetup.sh; } &>>"$LOG_FILE" || {
+    { make -C BaseTools -j"${EDK2_JOBS}" && source edksetup.sh; } &>>"$LOG_FILE" || {
       fmtr::fatal "BaseTools build failed"; return 1;
     }
   fi
